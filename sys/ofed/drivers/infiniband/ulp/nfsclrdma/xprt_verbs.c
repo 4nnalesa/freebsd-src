@@ -1274,7 +1274,7 @@ rpcrdma_map_chunk(struct rpcrdma_ep *ep, struct _rpcrdma_chunk_priv *chp,
 				for (k = 0; k < 1000; k++) {
 					sg_dma_address(&chp->sge[i][j]) =
 					    ib_dma_map_page(ep->re_id->device,
-					    (vm_page_t)chp->sge[i][j].page_link,
+					    (struct page *)chp->sge[i][j].page_link,
 					    0, plen, dma_dir);
 					if (ib_dma_mapping_error(
 					    ep->re_id->device,
@@ -1414,13 +1414,21 @@ xprt_rdma_create_chunk(struct rpcrdma_xprt *xp, uint32_t num_pg,
 		chp->ch.into_mem = rb->into_mem;
 		/* Fill in the scatter list(s) from the page vector. */
 		for (i = 0, j = 0, k = 0; k < rb->npg; k++) {
+			struct page *page;
+
 			KASSERT(i < xp->maxsegs,
 			    ("xprt_rdma_create_chunk: exceeds maxsegs rb"));
 			if (k + 1 == rb->npg)
 				plen = chp->ch.last_len;
 			else
 				plen = PAGE_SIZE;
-			sg_set_page(&chp->sge[i][j], rb->pg[k], plen, 0);
+#ifdef PAGE_IS_LKPI_PAGE
+			/* Fix this "abuse" feeding LinuxKPI a FreeBSD vm_page. */
+			page = lkpi_vm_page_to_page(rb->pg[k]);
+#else
+			page = rb->pg[k];
+#endif
+			sg_set_page(&chp->sge[i][j], page, plen, 0);
 			chp->ch.length[i] += plen;
 			if (++j == xp->maxsge) {
 				chp->ch.sge_cnt[i] = j;
@@ -1444,6 +1452,8 @@ xprt_rdma_create_chunk(struct rpcrdma_xprt *xp, uint32_t num_pg,
 				chp->ch.first_off = m2->m_epg_1st_off;
 			plen = PAGE_SIZE;
 			for (k = 0; k < m2->m_epg_npgs; k++) {
+				struct page *page;
+
 				KASSERT(i < xp->maxsegs, ("xprt_rdma_create_"
 				    "chunk: exceeds maxsegs mextpg"));
 				if (m2->m_next == NULL &&
@@ -1457,7 +1467,13 @@ xprt_rdma_create_chunk(struct rpcrdma_xprt *xp, uint32_t num_pg,
 				else
 					chp->ch.length[i] += plen;
 				pg = PHYS_TO_VM_PAGE(m2->m_epg_pa[k]);
-				sg_set_page(&chp->sge[i][j], pg, plen, 0);
+#ifdef PAGE_IS_LKPI_PAGE
+				/* Fix this "abuse" feeding LinuxKPI a FreeBSD vm_page. */
+				page = lkpi_vm_page_to_page(pg);
+#else
+				page = pg;
+#endif
+				sg_set_page(&chp->sge[i][j], page, plen, 0);
 				if (++j == xp->maxsge) {
 					chp->ch.sge_cnt[i] = j;
 					j = 0;
