@@ -48,9 +48,7 @@ typedef unsigned long linux_pmd_t;
 typedef unsigned long linux_pgd_t;
 typedef unsigned long pgprot_t;
 
-#ifdef __not_yet__
 #define	PAGE_IS_LKPI_PAGE
-#endif
 #ifdef PAGE_IS_LKPI_PAGE
 struct page {
 	/* Native FreeBSD vm_page; SHOULD stay first. */
