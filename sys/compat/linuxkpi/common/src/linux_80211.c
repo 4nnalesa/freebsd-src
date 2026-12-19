@@ -4055,8 +4055,18 @@ lkpi_iv_newstate(struct ieee80211vap *vap, enum ieee80211_state nstate, int arg)
 		lvif = VAP_TO_LVIF(vap);
 		vif = LVIF_TO_VIF(lvif);
 
-		/* No need to replicate this in most state handlers. */
-		if (nstate > IEEE80211_S_SCAN)
+		/*
+		 * No need to replicate this in most state handlers.
+		 *
+		 * Going down to INIT needs it as well as going up: net80211
+		 * cancels its side of the scan on SCAN -> INIT (e.g., when
+		 * the interface is brought down), but a hardware scan keeps
+		 * running in firmware.  The next scan request then finds
+		 * LKPI_LHW_SCAN_RUNNING still set and is cancelled at once,
+		 * which net80211 reports as a completed scan with no results.
+		 * lkpi_sta_scan_to_init() relies on this being done here.
+		 */
+		if (nstate > IEEE80211_S_SCAN || nstate == IEEE80211_S_INIT)
 			lkpi_stop_hw_scan(lhw, vif);
 
 		s = sta_state_fsm;
