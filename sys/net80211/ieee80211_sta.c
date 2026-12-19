@@ -313,6 +313,16 @@ sta_newstate(struct ieee80211vap *vap, enum ieee80211_state nstate, int arg)
 					vap->iv_bss->ni_macaddr, arg);
 			if (vap->iv_roaming == IEEE80211_ROAMING_AUTO)
 				ieee80211_check_scan_current(vap);
+			else if (arg != 0 && ostate != IEEE80211_S_SCAN) {
+				/*
+				 * A join requested by the application
+				 * failed.  Tell it, rather than leave it to
+				 * find out from its own timeout:
+				 * wpa_supplicant otherwise waits 10 s before
+				 * trying another AP.
+				 */
+				ieee80211_notify_node_leave(vap->iv_bss);
+			}
 			break;
 		case IEEE80211_S_SLEEP:		/* beacon miss */
 			/*
