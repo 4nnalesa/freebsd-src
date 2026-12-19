@@ -665,11 +665,38 @@ ieee80211_scan_iterate(struct ieee80211vap *vap,
 void
 ieee80211_scan_flush(struct ieee80211vap *vap)
 {
-	struct ieee80211_scan_state *ss = vap->iv_ic->ic_scan;
+	struct ieee80211com *ic = vap->iv_ic;
+	struct ieee80211_scan_state *ss = ic->ic_scan;
 
 	if (ss->ss_ops != NULL && ss->ss_vap == vap) {
 		IEEE80211_DPRINTF(vap, IEEE80211_MSG_SCAN, "%s\n",  __func__);
 		ss->ss_ops->scan_flush(ss);
+		/*
+		 * A cache we have just emptied is not a fresh cache.
+		 *
+		 * ic_lastscan is otherwise only ever assigned on scan
+		 * completion, so leaving it alone here lets the "cache is
+		 * hot enough to consult" test in the SCAN_CHECK path
+		 * (ieee80211_swscan_check_scan()) succeed for up to
+		 * iv_scanvalid seconds against a cache with nothing in it.
+		 *
+		 * An empty cache merely wastes that test: select_bss()
+		 * finds no candidate and a real scan follows.  A cache that
+		 * a subsequent short or partial scan has only partly
+		 * refilled is the problem -- it can satisfy the test, and
+		 * the ap is then picked from an incomplete candidate list
+		 * without scanning at all.
+		 *
+		 * The cache and ic_lastscan are both per-radio, but
+		 * iv_scanvalid is per-vap, so step back as far as the
+		 * difference-based ieee80211_time_*() comparisons allow
+		 * rather than by this vap's iv_scanvalid: the cache then
+		 * reads as stale to every vap.  The other two readers of
+		 * ic_lastscan, the background-scan and roaming checks, also
+		 * ask only whether the cache is old, which after a flush it
+		 * is.  The next scan completion resets the timestamp.
+		 */
+		ic->ic_lastscan = ticks - INT_MAX / 2;
 	}
 }
 
