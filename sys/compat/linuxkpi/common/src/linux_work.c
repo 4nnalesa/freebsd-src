@@ -477,33 +477,44 @@ linux_cancel_delayed_work(struct delayed_work *dwork)
 		[WORK_ST_CANCEL] = WORK_ST_CANCEL,	/* NOP */
 	};
 	struct taskqueue *tq;
+	u_int pending;
+	int error;
 	bool cancelled;
 
 	mtx_lock(&dwork->timer.mtx);
+	cancelled = false;
 	switch (linux_update_state(&dwork->work.state, states)) {
 	case WORK_ST_TIMER:
 	case WORK_ST_CANCEL:
 		cancelled = (callout_stop(&dwork->timer.callout) == 1);
-		if (cancelled) {
-			atomic_cmpxchg(&dwork->work.state,
-			    WORK_ST_CANCEL, WORK_ST_IDLE);
-			mtx_unlock(&dwork->timer.mtx);
-			return (true);
-		}
+		if (cancelled)
+			break;
 		/* FALLTHROUGH */
 	case WORK_ST_TASK:
+		/*
+		 * The task may be both pending and running, in which case we
+		 * still cancelled the pending invocation.
+		 */
 		tq = dwork->work.work_queue->taskqueue;
-		if (taskqueue_cancel(tq, &dwork->work.work_task, NULL) == 0) {
-			atomic_cmpxchg(&dwork->work.state,
-			    WORK_ST_CANCEL, WORK_ST_IDLE);
-			mtx_unlock(&dwork->timer.mtx);
-			return (true);
-		}
-		/* FALLTHROUGH */
+		pending = 0;
+		error = taskqueue_cancel(tq, &dwork->work.work_task, &pending);
+		cancelled = (error == 0 || pending != 0);
+		break;
 	default:
-		mtx_unlock(&dwork->timer.mtx);
-		return (false);
+		break;
 	}
+
+	/*
+	 * If the task is running, then it may claim the work before we can
+	 * mark it idle, either because it hasn't yet or because it was
+	 * unblocked to run again.  The callback will still run in that case.
+	 */
+	if (cancelled) {
+		cancelled = (atomic_cmpxchg(&dwork->work.state,
+		    WORK_ST_CANCEL, WORK_ST_IDLE) == WORK_ST_CANCEL);
+	}
+	mtx_unlock(&dwork->timer.mtx);
+	return (cancelled);
 }
 
 /*
