@@ -46,10 +46,24 @@ struct sysfs_ops {
 struct bin_attribute {
 	struct attribute	attr;
 	size_t			size;
+#if !defined(LINUXKPI_VERSION) || (LINUXKPI_VERSION >= 61600)
+	ssize_t (*read)(struct linux_file *, struct kobject *,
+			const struct bin_attribute *, char *, loff_t, size_t);
+#else
 	ssize_t (*read)(struct linux_file *, struct kobject *,
 			struct bin_attribute *, char *, loff_t, size_t);
+#endif
+	ssize_t (*read_new)(struct linux_file *, struct kobject *,
+			    const struct bin_attribute *, char *, loff_t, size_t);
+#if !defined(LINUXKPI_VERSION) || (LINUXKPI_VERSION >= 61600)
+	ssize_t (*write)(struct linux_file *, struct kobject *,
+			 const struct bin_attribute *, char *, loff_t, size_t);
+#else
 	ssize_t (*write)(struct linux_file *, struct kobject *,
 			 struct bin_attribute *, char *, loff_t, size_t);
+#endif
+	ssize_t (*write_new)(struct linux_file *, struct kobject *,
+			     const struct bin_attribute *, char *, loff_t, size_t);
 };
 
 struct attribute_group {
@@ -57,7 +71,17 @@ struct attribute_group {
 	mode_t			(*is_visible)(struct kobject *,
 				    struct attribute *, int);
 	struct attribute	**attrs;
-	struct bin_attribute	**bin_attrs;
+#if !defined(LINUXKPI_VERSION) || (LINUXKPI_VERSION >= 61600)
+	union {
+		const struct bin_attribute	*const *bin_attrs;
+		const struct bin_attribute	*const *bin_attrs_new;
+	};
+#else
+	union {
+		struct bin_attribute		**bin_attrs;
+		const struct bin_attribute	*const *bin_attrs_new;
+	};
+#endif
 };
 
 #define	__ATTR(_name, _mode, _show, _store) {				\
@@ -85,22 +109,46 @@ struct attribute_group {
 		NULL,							\
 	}
 
+#if defined(LINUXKPI_VERSION) && (LINUXKPI_VERSION < 61600)
+typedef ssize_t __sysfs_bin_rw_handler_new(struct linux_file *,		\
+    struct kobject *, const struct bin_attribute *, char *,		\
+    loff_t, size_t);
+#endif
+
+#if !defined(LINUXKPI_VERSION) || (LINUXKPI_VERSION >= 61600)
 #define	__BIN_ATTR(_name, _mode, _read, _write, _size) {		\
 	.attr = { .name = __stringify(_name), .mode = _mode },		\
-	.read = _read, .write  = _write, .size = _size,			\
+	.read = _read,							\
+	.write = _write,						\
+	.size = _size,							\
 }
-#define	__BIN_ATTR_RO(_name, _size) {					\
-	.attr = { .name = __stringify(_name), .mode = 0444 },		\
-	.read = _name##_read, .size = _size,				\
+#else
+#define	__BIN_ATTR(_name, _mode, _read, _write, _size) {		\
+	.attr = { .name = __stringify(_name), .mode = _mode },		\
+	.read = _Generic(_read,						\
+	    __sysfs_bin_rw_handler_new *: NULL,				\
+	    default: _read),						\
+	.read_new = _Generic(_read,					\
+	    __sysfs_bin_rw_handler_new *: _read,			\
+	    default: NULL),						\
+	.write  = _Generic(_write,					\
+	    __sysfs_bin_rw_handler_new *: NULL,				\
+	    default: _write),						\
+	.write_new = _Generic(_write,					\
+	    __sysfs_bin_rw_handler_new *: _write,			\
+	    default: NULL),						\
+	.size = _size,							\
 }
-#define	__BIN_ATTR_WO(_name, _size) {					\
-	.attr = { .name = __stringify(_name), .mode = 0200 },		\
-	.write = _name##_write, .size = _size,				\
-}
-#define	__BIN_ATTR_WR(_name, _size) {					\
-	.attr = { .name = __stringify(_name), .mode = 0644 },		\
-	.read = _name##_read, .write = _name##_write, .size = _size,	\
-}
+#endif
+
+#define	__BIN_ATTR_RO(_name, _size)					\
+	__BIN_ATTR(_name, 0444, _name##_read, NULL, _size)
+
+#define	__BIN_ATTR_WO(_name, _size)					\
+	__BIN_ATTR(_name, 0200, NULL, _name##_write, _size)
+
+#define	__BIN_ATTR_RW(_name, _size)					\
+	__BIN_ATTR(_name, 0644, _name##_read, _name##_write, _size)
 
 #define	BIN_ATTR(_name, _mode, _read, _write, _size) \
 struct bin_attribute bin_attr_##_name = \
@@ -114,9 +162,9 @@ struct bin_attribute bin_attr_##_name = \
 struct bin_attribute bin_attr_##_name = \
     __BIN_ATTR_WO(_name, _size);
 
-#define	BIN_ATTR_WR(_name, _size) \
+#define	BIN_ATTR_RW(_name, _size) \
 struct bin_attribute bin_attr_##_name = \
-    __BIN_ATTR_WR(_name, _size);
+    __BIN_ATTR_RW(_name, _size);
 
 /*
  * Handle our generic '\0' terminated 'C' string.
@@ -275,10 +323,27 @@ sysctl_handle_bin_attr(SYSCTL_HANDLER_ARGS)
 	if (buf == NULL)
 		return (ENOMEM);
 
-	if (attr->read) {
-		len = attr->read(
-		    NULL, /* <-- struct file, unimplemented */
-		    kobj, attr, buf, req->oldidx, PAGE_SIZE);
+	if ((attr->attr.mode & 0400) != 0 &&
+	    attr->read == NULL && attr->read_new == NULL) {
+		error = EIO;
+		goto out;
+	}
+	if ((attr->attr.mode & 0600) != 0 &&
+	    attr->write == NULL && attr->write_new == NULL) {
+		error = EIO;
+		goto out;
+	}
+
+	if (attr->read_new != NULL || attr->read != NULL) {
+		if (attr->read_new != NULL) {
+			len = attr->read_new(
+					NULL /* struct file, unimplemented */,
+					kobj, attr, buf, req->oldidx, PAGE_SIZE);
+		} else {
+			len = attr->read(
+					NULL /* struct file, unimplemented */,
+					kobj, attr, buf, req->oldidx, PAGE_SIZE);
+		}
 		if (len < 0) {
 			error = -len;
 			if (error != EIO)
@@ -287,14 +352,22 @@ sysctl_handle_bin_attr(SYSCTL_HANDLER_ARGS)
 	}
 
 	error = sysctl_handle_opaque(oidp, buf, PAGE_SIZE, req);
-	if (error != 0 || req->newptr == NULL || attr->write == NULL)
+	if (error != 0 || req->newptr == NULL)
 		goto out;
 
-	len = attr->write(
-	    NULL, /* <-- struct file, unimplemented */
-	    kobj, attr, buf, req->newidx, req->newlen);
-	if (len < 0)
-		error = -len;
+	if (attr->write_new != NULL || attr->write != NULL) {
+		if (attr->write_new != NULL) {
+			len = attr->write_new(
+					NULL /* struct file, unimplemented */,
+					kobj, attr, buf, req->newidx, req->newlen);
+		} else {
+			len = attr->write(
+					NULL /* struct file, unimplemented */,
+					kobj, attr, buf, req->newidx, req->newlen);
+		}
+		if (len < 0)
+			error = -len;
+	}
 out:
 	free_page((unsigned long)buf);
 
@@ -371,18 +444,43 @@ sysfs_remove_files(struct kobject *kobj, const struct attribute * const *attrs)
 }
 
 static inline int
-sysfs_create_group(struct kobject *kobj, const struct attribute_group *grp)
+sysfs_internal_create_group(struct kobject *kobj, int update, const struct attribute_group *grp)
 {
 	struct attribute **attr;
+#if !defined(LINUXKPI_VERSION) || (LINUXKPI_VERSION >= 61600)
+	const struct bin_attribute *const *bin_attr;
+#else
 	struct bin_attribute **bin_attr;
+#endif
 	struct sysctl_oid *oidp;
 
+	if (kobj == NULL || (!update && kobj->oidp == NULL))
+		return (-EINVAL);
+
+	if (update && kobj->oidp == NULL)
+		return (-EINVAL);
+
+	if (grp->attrs == NULL && grp->bin_attrs == NULL)
+		return (0);
+
 	/* Don't create the group node if grp->name is undefined. */
-	if (grp->name)
+	if (grp->name) {
+		if (update) {
+			/*
+			 * When the caller wants to update a group, we try to
+			 * delete the existing one, if any. If there were no
+			 * groups, we ignore the error. In all cases, the group
+			 * is recreated later.
+			 */
+			sysctl_remove_name(kobj->oidp, grp->name, 1, 1);
+		}
+
 		oidp = SYSCTL_ADD_NODE(NULL, SYSCTL_CHILDREN(kobj->oidp),
 		    OID_AUTO, grp->name, CTLFLAG_RD|CTLFLAG_MPSAFE, NULL, grp->name);
-	else
+	} else {
 		oidp = kobj->oidp;
+	}
+
 	for (attr = grp->attrs; attr != NULL && *attr != NULL; attr++) {
 		SYSCTL_ADD_OID(NULL, SYSCTL_CHILDREN(oidp), OID_AUTO,
 		    (*attr)->name, CTLTYPE_STRING|CTLFLAG_RW|CTLFLAG_MPSAFE,
@@ -400,11 +498,27 @@ sysfs_create_group(struct kobject *kobj, const struct attribute_group *grp)
 	return (0);
 }
 
+static inline int
+sysfs_create_group(struct kobject *kobj, const struct attribute_group *grp)
+{
+	return (sysfs_internal_create_group(kobj, 0, grp));
+}
+
+static inline int
+sysfs_update_group(struct kobject *kobj, const struct attribute_group *grp)
+{
+	return (sysfs_internal_create_group(kobj, 1, grp));
+}
+
 static inline void
 sysfs_remove_group(struct kobject *kobj, const struct attribute_group *grp)
 {
 	struct attribute **attr;
+#if !defined(LINUXKPI_VERSION) || (LINUXKPI_VERSION >= 61600)
+	const struct bin_attribute *const *bin_attr;
+#else
 	struct bin_attribute **bin_attr;
+#endif
 
 	if (kobj->oidp == NULL)
 		return;
@@ -460,7 +574,11 @@ static inline void
 sysfs_unmerge_group(struct kobject *kobj, const struct attribute_group *grp)
 {
 	struct attribute **attr;
+#if !defined(LINUXKPI_VERSION) || (LINUXKPI_VERSION >= 61600)
+	const struct bin_attribute *const *bin_attr;
+#else
 	struct bin_attribute **bin_attr;
+#endif
 	struct sysctl_oid *oidp;
 
 	SYSCTL_FOREACH(oidp, SYSCTL_CHILDREN(kobj->oidp)) {
