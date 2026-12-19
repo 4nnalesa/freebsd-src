@@ -874,7 +874,6 @@ static int mt7925_mac_link_sta_add(struct mt76_dev *mdev,
 	wcid = &mlink->wcid;
 	ewma_signal_init(&wcid->rssi);
 	rcu_assign_pointer(dev->mt76.wcid[wcid->idx], wcid);
-	mt76_wcid_init(wcid, 0);
 	ewma_avg_signal_init(&mlink->avg_ack_signal);
 	memset(mlink->airtime_ac, 0,
 	       sizeof(msta->deflink.airtime_ac));
@@ -1128,7 +1127,8 @@ static void mt7925_mac_link_sta_remove(struct mt76_dev *mdev,
 
 static int
 mt7925_mac_sta_remove_links(struct mt792x_dev *dev, struct ieee80211_vif *vif,
-			    struct ieee80211_sta *sta, unsigned long old_links)
+			    struct ieee80211_sta *sta, unsigned long old_links,
+			    bool removing_sta)
 {
 	struct mt792x_sta *msta = (struct mt792x_sta *)sta->drv_priv;
 	struct mt76_dev *mdev = &dev->mt76;
@@ -1183,7 +1183,8 @@ mt7925_mac_sta_remove_links(struct mt792x_dev *dev, struct ieee80211_vif *vif,
 		mlink->sta = NULL;
 		mlink->pri_link = NULL;
 
-		if (link_sta != mlink->pri_link) {
+		/* __mt76_sta_remove() owns the embedded WCID on STA teardown. */
+		if (!removing_sta || mlink != &msta->deflink) {
 			mt76_wcid_cleanup(mdev, wcid);
 			mt76_wcid_mask_clear(mdev->wcid_mask, wcid->idx);
 		}
@@ -1205,7 +1206,7 @@ void mt7925_mac_sta_remove(struct mt76_dev *mdev, struct ieee80211_vif *vif,
 
 	rem = ieee80211_vif_is_mld(vif) ? msta->valid_links : BIT(0);
 
-	mt7925_mac_sta_remove_links(dev, vif, sta, rem);
+	mt7925_mac_sta_remove_links(dev, vif, sta, rem, true);
 
 	if (ieee80211_vif_is_mld(vif))
 		mt7925_mcu_del_dev(mdev, vif);
@@ -2072,7 +2073,7 @@ mt7925_change_sta_links(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 
 	mt792x_mutex_acquire(dev);
 
-	err = mt7925_mac_sta_remove_links(dev, vif, sta, rem);
+	err = mt7925_mac_sta_remove_links(dev, vif, sta, rem, false);
 	if (err < 0)
 		goto out;
 
