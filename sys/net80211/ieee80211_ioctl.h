@@ -828,6 +828,10 @@ struct ieee80211_scan_req {
 		uint8_t ssid[IEEE80211_NWID_LEN];	/* ssid contents */
 	} sr_ssid[IEEE80211_IOC_SCAN_MAX_SSID];
 };
+#ifdef _KERNEL
+/* Part of the ABI: it sizes struct ieee80211_scan_req. */
+CTASSERT(IEEE80211_IOC_SCAN_MAX_SSID == 3);
+#endif
 
 /*
  * Scan result data returned for IEEE80211_IOC_SCAN_RESULTS.

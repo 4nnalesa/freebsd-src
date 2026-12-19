@@ -2736,6 +2736,12 @@ ieee80211_ioctl_chanswitch(struct ieee80211vap *vap, struct ieee80211req *ireq)
 	return error;
 }
 
+/*
+ * The ssid count is reduced below to what net80211 carries, which must not
+ * be less than what the ioctl allows.
+ */
+CTASSERT(IEEE80211_SCAN_MAX_SSID >= IEEE80211_IOC_SCAN_MAX_SSID);
+
 static int
 ieee80211_scanreq(struct ieee80211vap *vap, struct ieee80211_scan_req *sr)
 {

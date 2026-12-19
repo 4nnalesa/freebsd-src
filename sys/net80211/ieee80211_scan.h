@@ -77,7 +77,12 @@ struct ieee80211_scan_ssid {
 	int	 len;				/* length in bytes */
 	uint8_t ssid[IEEE80211_NWID_LEN];	/* ssid contents */
 };
-#define	IEEE80211_SCAN_MAX_SSID	1		/* max # ssid's to probe */
+/*
+ * Must not be lower than IEEE80211_IOC_SCAN_MAX_SSID (asserted in
+ * ieee80211_ioctl.c): that is what the scan request ioctl advertises,
+ * and ieee80211_scanreq() silently drops the excess.
+ */
+#define	IEEE80211_SCAN_MAX_SSID	3		/* max # ssid's to probe */
 
 /*
  * High-level implementation visible to ieee80211_scan.[ch].
