@@ -181,6 +181,8 @@ static struct lkpi_sta *lkpi_find_lsta_by_ni(struct lkpi_vif *,
 static void lkpi_sw_scan_task(void *, int);
 static void lkpi_80211_txq_tx_one(struct lkpi_sta *, struct mbuf *);
 static void lkpi_80211_txq_task(void *, int);
+static bool lkpi_sta_to_auth_new_bss(struct ieee80211vap *,
+    enum ieee80211_state, int, int *);
 static void lkpi_80211_lhw_rxq_task(void *, int);
 static void lkpi_ieee80211_free_skb_mbuf(void *);
 #ifdef LKPI_80211_WME
@@ -3565,6 +3567,9 @@ lkpi_sta_assoc_to_auth(struct ieee80211vap *vap, enum ieee80211_state nstate, in
 	struct ieee80211_prep_tx_info prep_tx_info;
 	int error;
 
+	if (lkpi_sta_to_auth_new_bss(vap, nstate, arg, &error))
+		return (error);
+
 	lhw = vap->iv_ic->ic_softc;
 	hw = LHW_TO_HW(lhw);
 	lvif = VAP_TO_LVIF(vap);
@@ -3856,6 +3861,9 @@ lkpi_sta_a_to_a(struct ieee80211vap *vap, enum ieee80211_state nstate, int arg)
 	struct ieee80211_prep_tx_info prep_tx_info;
 	int error;
 
+	if (lkpi_sta_to_auth_new_bss(vap, nstate, arg, &error))
+		return (error);
+
 	lhw = vap->iv_ic->ic_softc;
 	hw = LHW_TO_HW(lhw);
 	lvif = VAP_TO_LVIF(vap);
@@ -3972,10 +3980,63 @@ lkpi_sta_run_to_scan(struct ieee80211vap *vap, enum ieee80211_state nstate, int 
 	return (error);
 }
 
+/*
+ * net80211 moves to AUTH for a *different* BSS from AUTH, ASSOC or RUN:
+ * ieee80211_sta_join1() swaps iv_bss to the new node before the state
+ * change (only a reassociation to the same BSSID uses RUN -> ASSOC).  The
+ * step-down handlers keep the channel context and station of the BSS
+ * lvif_bss was set up for, so an auth frame to the new BSS cannot go out,
+ * its tx status fails, and net80211 abandons the join at once.
+ *
+ * If this is such a transition, tear the old BSS down to SCAN, set the new
+ * one up the way a join from SCAN does, return true and the result in
+ * *errorp.  Otherwise return false and leave it to the caller.
+ */
+static bool
+lkpi_sta_to_auth_new_bss(struct ieee80211vap *vap, enum ieee80211_state nstate,
+    int arg, int *errorp)
+{
+	struct lkpi_vif *lvif;
+	int error;
+	bool new_bss;
+
+	if (nstate != IEEE80211_S_AUTH)
+		return (false);
+
+	lvif = VAP_TO_LVIF(vap);
+	LKPI_80211_LVIF_LOCK(lvif);
+	new_bss = (lvif->lvif_bss != NULL && lvif->lvif_bss->ni != vap->iv_bss);
+	LKPI_80211_LVIF_UNLOCK(lvif);
+	if (!new_bss)
+		return (false);
+
+	/* The handlers run before net80211 updates iv_state. */
+	switch (vap->iv_state) {
+	case IEEE80211_S_RUN:
+		error = lkpi_sta_run_to_scan(vap, IEEE80211_S_SCAN, arg);
+		break;
+	case IEEE80211_S_ASSOC:
+		error = lkpi_sta_assoc_to_scan(vap, IEEE80211_S_SCAN, arg);
+		break;
+	case IEEE80211_S_AUTH:
+		error = lkpi_sta_auth_to_scan(vap, IEEE80211_S_SCAN, arg);
+		break;
+	default:
+		return (false);
+	}
+	if (error == 0 || error == EALREADY)
+		error = lkpi_sta_scan_to_auth(vap, nstate, arg);
+	*errorp = error;
+	return (true);
+}
+
 static int
 lkpi_sta_run_to_auth(struct ieee80211vap *vap, enum ieee80211_state nstate, int arg)
 {
 	int error;
+
+	if (lkpi_sta_to_auth_new_bss(vap, nstate, arg, &error))
+		return (error);
 
 	error = lkpi_sta_run_to_assoc(vap, nstate, arg);
 	if (error != 0 && error != EALREADY)
