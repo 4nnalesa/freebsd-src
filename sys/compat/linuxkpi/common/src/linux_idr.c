@@ -62,37 +62,12 @@ DPCPU_DEFINE_STATIC(struct linux_idr_cache, linux_idr_cache);
  */
 static MALLOC_DEFINE(M_IDR, "idr", "Linux IDR compat");
 
-/* #define	NO_LKPI_IDR_LOCKING */
-#ifndef	NO_LKPI_IDR_LOCKING
 #define	IDR_LOCK_INIT(_idr)	mtx_init(&(_idr)->lock, "idr", NULL, MTX_DEF);
 #define	IDR_LOCK_DESTROY(_idr)	mtx_destroy(&(_idr)->lock);
 #define	IDR_LOCK(_idr)		mtx_lock(&(_idr)->lock);
 #define	IDR_UNLOCK(_idr)	mtx_unlock(&(_idr)->lock);
 #define	IDR_LOCK_ASSERT(_idr)	mtx_assert(&(_idr)->lock, MA_OWNED);
 #define	IDR_LOCK_INITALIZED(_idr) mtx_initialized(&(_idr)->lock)
-
-#define	IDR_CHECK_LOCK_DESTROYED0(_idr)					\
-	if ((&(_idr)->lock)->mtx_lock == MTX_DESTROYED) {		\
-		printf("%s:%d: idr %p\n", __func__, __LINE__, (_idr));	\
-		return;							\
-	}
-#define	IDR_CHECK_LOCK_DESTROYED(_idr, _ret)				\
-	if ((&(_idr)->lock)->mtx_lock == MTX_DESTROYED) {		\
-		printf("%s:%d: idr %p\n", __func__, __LINE__, (_idr));	\
-		return (_ret);						\
-	}
-
-#else
-#define	IDR_LOCK_INIT(_idr)
-#define	IDR_LOCK_DESTROY(_idr)
-#define	IDR_LOCK(_idr)
-#define	IDR_UNLOCK(_idr)
-#define	IDR_LOCK_ASSERT(_idr)
-#define	IDR_LOCK_INITALIZED(_idr)	(-1)
-
-#define	IDR_CHECK_LOCK_DESTROYED0(_idr)
-#define	IDR_CHECK_LOCK_DESTROYED(_idr, ...)
-#endif
 
 static struct idr_layer *
 idr_preload_dequeue_locked(struct linux_idr_cache *lic)
@@ -255,8 +230,6 @@ void
 idr_remove_all(struct idr *idr)
 {
 
-	IDR_CHECK_LOCK_DESTROYED0(idr);
-
 	IDR_LOCK(idr);
 	idr_remove_layer(idr->top, idr->layers - 1);
 	idr->top = NULL;
@@ -326,8 +299,6 @@ idr_remove(struct idr *idr, int id)
 {
 	void *res;
 
-	IDR_CHECK_LOCK_DESTROYED(idr, NULL);
-
 	IDR_LOCK(idr);
 	res = idr_remove_locked(idr, id);
 	IDR_UNLOCK(idr);
@@ -341,8 +312,6 @@ idr_replace(struct idr *idr, void *ptr, int id)
 	struct idr_layer *il;
 	void *res;
 	int idx;
-
-	IDR_CHECK_LOCK_DESTROYED(idr, ERR_PTR(-ENOENT));
 
 	IDR_LOCK(idr);
 	il = idr_find_layer_locked(idr, id);
@@ -378,8 +347,6 @@ void *
 idr_find(struct idr *idr, int id)
 {
 	void *res;
-
-	IDR_CHECK_LOCK_DESTROYED(idr, NULL);
 
 	IDR_LOCK(idr);
 	res = idr_find_locked(idr, id);
@@ -424,9 +391,6 @@ idr_get_next(struct idr *idr, int *nextidp)
 
 	if (*nextidp < 0)
 		return (NULL);
-
-	IDR_CHECK_LOCK_DESTROYED(idr, NULL);
-
 	IDR_LOCK(idr);
 	if (idr->top == NULL)
 		res = NULL;
@@ -443,8 +407,6 @@ idr_pre_get(struct idr *idr, gfp_t gfp_mask)
 	struct idr_layer *il, *iln;
 	struct idr_layer *head;
 	int need;
-
-	IDR_CHECK_LOCK_DESTROYED(idr, 0);
 
 	IDR_LOCK(idr);
 	for (;;) {
@@ -588,8 +550,6 @@ idr_get_new(struct idr *idr, void *ptr, int *idp)
 {
 	int retval;
 
-	IDR_CHECK_LOCK_DESTROYED(idr, -ENOSPC);
-
 	IDR_LOCK(idr);
 	retval = idr_get_new_locked(idr, ptr, idp);
 	IDR_UNLOCK(idr);
@@ -724,8 +684,6 @@ idr_get_new_above(struct idr *idr, void *ptr, int starting_id, int *idp)
 {
 	int retval;
 
-	IDR_CHECK_LOCK_DESTROYED(idr, -ENOSPC);
-
 	IDR_LOCK(idr);
 	retval = idr_get_new_above_locked(idr, ptr, starting_id, idp);
 	IDR_UNLOCK(idr);
@@ -771,8 +729,6 @@ idr_alloc(struct idr *idr, void *ptr, int start, int end, gfp_t gfp_mask)
 {
 	int retval;
 
-	IDR_CHECK_LOCK_DESTROYED(idr, -ENOSPC);
-
 	IDR_LOCK(idr);
 	retval = idr_alloc_locked(idr, ptr, start, end);
 	IDR_UNLOCK(idr);
@@ -783,8 +739,6 @@ int
 idr_alloc_cyclic(struct idr *idr, void *ptr, int start, int end, gfp_t gfp_mask)
 {
 	int retval;
-
-	IDR_CHECK_LOCK_DESTROYED(idr, -ENOSPC);
 
 	IDR_LOCK(idr);
 	retval = idr_alloc_locked(idr, ptr, max(start, idr->next_cyclic_id), end);
