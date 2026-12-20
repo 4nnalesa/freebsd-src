@@ -120,10 +120,9 @@
 
 /*
  * Create the DMA32 free list only if the number of physical pages above
- * physical address 4G is at least 16M, which amounts to 64GB of physical
- * memory.
+ * physical address 4G exceeds 1M (4 GiB). MT7925 A/B test only.
  */
-#define	VM_DMA32_NPAGES_THRESHOLD	16777216
+#define	VM_DMA32_NPAGES_THRESHOLD	1048576
 
 /*
  * An allocation size of 16MB is supported in order to optimize the
