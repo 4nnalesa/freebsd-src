@@ -194,7 +194,7 @@ linuxkpi_skb_copy(const struct sk_buff *skb, gfp_t gfp)
 	struct sk_buff *new;
 	struct skb_shared_info *shinfo;
 	size_t len;
-	unsigned int headroom;
+	unsigned int headroom, headlen;
 	uint16_t fragno, count;
 
 	/* Full buffer size + any fragments. */
@@ -207,10 +207,10 @@ linuxkpi_skb_copy(const struct sk_buff *skb, gfp_t gfp)
 	headroom = skb_headroom(skb);
 	/* Fixup head and end. */
 	skb_reserve(new, headroom);	/* data and tail move headroom forward. */
-	skb_put(new, skb->len);		/* tail and len get adjusted */
-
-	/* Copy data. */
-	memcpy(new->head, skb->data - headroom, headroom + skb->len);
+	/* The fragments below contribute to len, not to the linear head. */
+	headlen = skb->len - skb->data_len;
+	skb_put(new, headlen);
+	memcpy(new->head, skb->head, headroom + headlen);
 
 	/* Deal with fragments. */
 	shinfo = skb->shinfo;
@@ -232,20 +232,25 @@ linuxkpi_skb_copy(const struct sk_buff *skb, gfp_t gfp)
 	return (new);
 }
 
-int
-lkpi___skb_linearize(struct sk_buff *skb)
+static void
+lkpi_skb_put_page(struct sk_buff *skb, struct page *p)
 {
-	struct sk_buff *new;
+#ifdef PAGE_IS_LKPI_PAGE
+	if ((skb->_flags & _SKB_PP_RECYCLE) != 0 && p->pp != NULL) {
+		page_pool_put_full_page(p->pp, p, false);
+		return;
+	}
+#endif
+	__free_page(p);
+}
+
+/* Linearization and final release must return the same set of RX pages. */
+static void
+lkpi_skb_release_data(struct sk_buff *skb)
+{
 	struct skb_shared_info *shinfo;
 	uint16_t fragno, count;
 
-	SKB_TRACE(skb);
-	SKB_IMPROVE("Hack completely re-allocating and freeing; FIXME");
-	new = skb_copy(skb, GFP_NOWAIT);
-	if (new == NULL)
-		return (-ENOMEM);
-
-	/* Now need to swap head, data, tail, ... and free from old (and then new). */
 	shinfo = skb->shinfo;
 	for (count = fragno = 0;
 	    count < shinfo->nr_frags && fragno < nitems(shinfo->frags);
@@ -258,19 +263,19 @@ lkpi___skb_linearize(struct sk_buff *skb)
 			shinfo->frags[fragno].size = 0;
 			shinfo->frags[fragno].offset = 0;
 			shinfo->frags[fragno].page = NULL;
-			__free_page(p);
+			lkpi_skb_put_page(skb, p);
 			count++;
 		}
 	}
+	shinfo->nr_frags = 0;
 
 	if ((skb->_flags & _SKB_FLAGS_SKBEXTFRAG) != 0) {
-		void *p;
-
-		p = skb->head;
-		skb_free_frag(p);
+		lkpi_skb_put_page(skb, virt_to_head_page(skb->head));
 		skb->head = NULL;
-		skb->_flags &= ~_SKB_FLAGS_SKBEXTFRAG;
+		skb->_flags &= ~(_SKB_FLAGS_SKBEXTFRAG | _SKB_PP_RECYCLE);
+		return;
 	}
+	skb->_flags &= ~_SKB_PP_RECYCLE;
 
 #ifdef	SKB_DMA32_MALLOC
 	if (__predict_false(linuxkpi_skb_memlimit != 0))
@@ -278,7 +283,19 @@ lkpi___skb_linearize(struct sk_buff *skb)
 	else
 #endif
 	kfree(skb->head);
+}
 
+int
+lkpi___skb_linearize(struct sk_buff *skb)
+{
+	struct sk_buff *new;
+
+	SKB_TRACE(skb);
+	new = skb_copy(skb, GFP_NOWAIT);
+	if (new == NULL)
+		return (-ENOMEM);
+
+	lkpi_skb_release_data(skb);
 	skb->head = new->head;
 	skb->data = new->data;
 	skb->tail = new->tail;
@@ -309,8 +326,6 @@ lkpi_skb_refcount_release(struct sk_buff *skb)
 void
 linuxkpi_kfree_skb(struct sk_buff *skb)
 {
-	struct skb_shared_info *shinfo;
-	uint16_t fragno, count;
 
 	SKB_TRACE(skb);
 	if (skb == NULL)
@@ -339,42 +354,7 @@ linuxkpi_kfree_skb(struct sk_buff *skb)
 	KASSERT(skb->m == NULL,
 	    ("%s: skb %p m %p != NULL\n", __func__, skb, skb->m));
 
-	shinfo = skb->shinfo;
-	for (count = fragno = 0;
-	    count < shinfo->nr_frags && fragno < nitems(shinfo->frags);
-	    fragno++) {
-
-		if (shinfo->frags[fragno].page != NULL) {
-			struct page *p;
-
-			p = shinfo->frags[fragno].page;
-			shinfo->frags[fragno].size = 0;
-			shinfo->frags[fragno].offset = 0;
-			shinfo->frags[fragno].page = NULL;
-#ifdef PAGE_IS_LKPI_PAGE
-			if ((skb->_flags & _SKB_PP_RECYCLE) != 0)
-				page_pool_put_full_page(p->pp, p, false);
-			else
-#endif
-				__free_page(p);
-			count++;
-		}
-	}
-
-	if ((skb->_flags & _SKB_FLAGS_SKBEXTFRAG) != 0) {
-		void *p;
-
-		p = skb->head;
-		skb_free_frag(p);
-		skb->head = NULL;
-	}
-
-#ifdef	SKB_DMA32_MALLOC
-	if (__predict_false(linuxkpi_skb_memlimit != 0))
-		free(skb->head, M_LKPISKB);
-	else
-#endif
-	kfree(skb->head);
+	lkpi_skb_release_data(skb);
 	uma_zfree(skbzone, skb);
 }
 

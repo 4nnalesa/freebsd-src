@@ -98,6 +98,9 @@ lkpi_page_unset_vm_page(struct page *page)
 	KASSERT(page->vm_page != NULL, ("%s: page %p page->vm_page %p is NULL\n",
 	    __func__, page, page->vm_page));
 
+	/* An unmarked skb can drop the last wire without a pool return. */
+	if (__predict_false(page->pp != NULL))
+		linuxkpi_page_pool_detach(page);
 	memset(page, 0, sizeof(*page));
 }
 #endif

@@ -90,6 +90,7 @@ pgprot2cachemode(pgprot_t prot)
 #ifdef PAGE_IS_LKPI_PAGE
 /* Internal */
 void lkpi_page_set_vm_page(struct page *, struct vm_page *);
+void linuxkpi_page_pool_detach(struct page *);
 struct page *lkpi_vm_page_to_page(struct vm_page *);
 
 /* Public */

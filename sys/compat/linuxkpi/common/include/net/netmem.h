@@ -13,9 +13,10 @@ struct netmem_desc {
 	struct page_pool	*pp;
 };
 
-#define	pp_page_to_nmdesc(page)						\
-    (_Generic((page),							\
-	const struct page *:	(const struct netmem_desc *)(page),	\
-	struct page *:		(struct netmem_desc *)(page)))
+/* The first field of a LinuxKPI page is vm_page, not pp. */
+#define	pp_page_to_nmdesc(_p)						\
+    (_Generic((_p),							\
+	const struct page *:	(const struct netmem_desc *)&(_p)->pp,	\
+	struct page *:		__DECONST(struct netmem_desc *, &(_p)->pp)))
 
 #endif	/* _LINUXKPI_NET_NETMEM_H */

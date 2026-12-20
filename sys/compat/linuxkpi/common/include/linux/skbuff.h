@@ -264,7 +264,6 @@ static inline void
 dev_kfree_skb(struct sk_buff *skb)
 {
 	SKB_TRACE(skb);
-	SKB_IMPROVE("Need to be able to deal with page_pool");
 	kfree_skb(skb);
 }
 
@@ -922,7 +921,7 @@ static inline void *
 skb_frag_address(const skb_frag_t *frag)
 {
 	SKB_TRACE(frag);
-	return (page_address(frag->page + frag->offset));
+	return ((uint8_t *)page_address(frag->page) + frag->offset);
 }
 
 static inline void
