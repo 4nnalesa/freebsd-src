@@ -242,6 +242,7 @@ struct pci_quirk {
 #define	PCI_QUIRK_REALLOC_BAR	7 /* Can't allocate memory at the default address */
 #define	PCI_QUIRK_DISABLE_FLR	8 /* Function-Level Reset (FLR) not working. */
 #define	PCI_QUIRK_ENABLE_FLR	9 /* FLR works but is not advertised. */
+#define	PCI_QUIRK_NO_AUTO_MEMEN	10 /* Leave memory decoding to the driver. */
 	int	arg1;
 	int	arg2;
 };
@@ -332,6 +333,13 @@ static const struct pci_quirk pci_quirks[] = {
 	 * With some MediaTek mt76 WiFi FLR does not work despite advertised.
 	 */
 	{ 0x061614c3, PCI_QUIRK_DISABLE_FLR,	0,	0 }, /* mt76 7922 */
+
+	/*
+	 * Enabling memory decoding for the AMD MP2 during enumeration
+	 * prevents poweroff on the ASUS ROG Flow Z13 GZ302EA.  Reserve
+	 * its BARs but leave enabling decoding to a driver.
+	 */
+	{ 0x164a1022, PCI_QUIRK_NO_AUTO_MEMEN,	0,	0 },
 
 	/* end of table */
 	{ 0 }
@@ -3508,7 +3516,8 @@ pci_add_map(device_t bus, device_t dev, int reg, struct resource_list *rl,
 			cmd |= PCIM_CMD_PORTEN;
 			pci_write_config(dev, PCIR_COMMAND, cmd, 2);
 		}
-		if (type == SYS_RES_MEMORY && !pci_memen(dev)) {
+		if (type == SYS_RES_MEMORY && !pci_memen(dev) &&
+		    !pci_has_quirk(pci_get_devid(dev), PCI_QUIRK_NO_AUTO_MEMEN)) {
 			cmd = pci_read_config(dev, PCIR_COMMAND, 2);
 			cmd |= PCIM_CMD_MEMEN;
 			pci_write_config(dev, PCIR_COMMAND, cmd, 2);
